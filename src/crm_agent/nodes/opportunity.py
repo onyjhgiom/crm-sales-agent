@@ -96,9 +96,13 @@ def single_opportunity(ctx: Context, advertiser_id: str) -> dict[str, Any] | Non
 
 
 def batch_opportunities(ctx: Context, top_n: int = 5) -> list[dict[str, Any]]:
+    """全库扫描商机。用 3 条批量查询替代原来的 168 条关联查询（N+1 → O(1)），
+    输出顺序与字段与旧版逐字节一致（结果仍按 score/uplift 排序）。"""
     rows: list[dict[str, Any]] = []
+    related = ctx.store.bulk_related()
     for adv in ctx.store.list_advertisers(limit=200):
-        ev = build_evidence(ctx, adv["advertiser_id"])
+        ev = build_evidence(ctx, adv["advertiser_id"],
+                            prefetched=related.get(adv["advertiser_id"], {}))
         if not ev or not ev["opportunities"]:
             continue
         opp = ev["opportunities"][0]

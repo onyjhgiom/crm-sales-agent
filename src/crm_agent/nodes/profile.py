@@ -27,13 +27,26 @@ def layer_of(spend: float) -> str:
     return "C"
 
 
-def build_evidence(ctx: Context, advertiser_id: str) -> dict[str, Any] | None:
-    adv = ctx.store.get_advertiser(advertiser_id)
+def build_evidence(ctx: Context, advertiser_id: str,
+                   prefetched: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """构客户证据；prefetched 是批量预取的档案 + 三类关联数据（见 store.bulk_related）。
+
+    不传 prefetched 时逐条查询，行为与旧版逐字节一致——单客户路径完全不受影响。
+    """
+    if prefetched is not None and prefetched.get("advertiser") is not None:
+        adv = prefetched["advertiser"]       # 批量路径：档案已在内存里
+    else:
+        adv = ctx.store.get_advertiser(advertiser_id)
     if not adv:
         return None
-    campaigns = ctx.store.get_campaigns(advertiser_id)
-    metrics = ctx.store.get_metrics(advertiser_id)
-    interactions = ctx.store.get_interactions(advertiser_id, limit=5)
+    if prefetched is not None:
+        campaigns = prefetched.get("campaigns", [])
+        metrics = prefetched.get("metrics", [])
+        interactions = prefetched.get("interactions", [])
+    else:
+        campaigns = ctx.store.get_campaigns(advertiser_id)
+        metrics = ctx.store.get_metrics(advertiser_id)
+        interactions = ctx.store.get_interactions(advertiser_id, limit=5)
 
     signals = scoring.risk_signals(adv, campaigns, metrics, interactions)
     return {

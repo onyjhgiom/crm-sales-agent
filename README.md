@@ -449,7 +449,7 @@ CLI 可覆盖配置：`--stages verify,evaluate,commit,push,report`、`--paths s
 
 **中英双语**：以上所有文件均为单文件双语——每节先用一种语言、紧接另一种语言的等价译文（`<!-- 中文 -->` / `<!-- EN -->` 标记）。两种语言同等有效，改动须同步更新两处；章节标题保持原样以维持机器校验与 Markdown 锚点。
 
-**分工**：README 管项目全貌与变更日志；design-notes 管 32 节"为什么 + 备选方案"；Agent Notes 管需要独立状态生命周期与备选清单的具体决策；`evals/report.md` 是生成物。一处事实只有一个归属，改实现时同步更新对应归属，不留陈旧陈述。
+**分工**：README 管项目全貌与变更日志；design-notes 管 33 节"为什么 + 备选方案"；Agent Notes 管需要独立状态生命周期与备选清单的具体决策；`evals/report.md` 是生成物。一处事实只有一个归属，改实现时同步更新对应归属，不留陈旧陈述。
 
 <!-- EN -->
 Following DeepSeek Harness's organization, we added a three-layer set of files — "hard constraints + specialized skills + decision records" — for human and AI collaborators. It changes no product behavior; it only makes later collaboration traceable and avoids reinventing the wheel:
@@ -460,7 +460,7 @@ Following DeepSeek Harness's organization, we added a three-layer set of files �
 
 **Bilingual**: every file above is bilingual within a single file — each section gives one language followed immediately by the equivalent translation (`<!-- 中文 -->` / `<!-- EN -->` markers). Both languages are authoritative and every change must update both; section headings stay verbatim to preserve mechanical validation and Markdown anchors.
 
-**Ownership**: README owns the project overview and changelog; design-notes owns 32 sections of "why + alternatives"; Agent Notes own specific decisions needing their own status lifecycle and alternatives ledger; `evals/report.md` is generated. One fact has one home — update the matching home when implementation changes, leaving no stale statements.
+**Ownership**: README owns the project overview and changelog; design-notes owns 33 sections of "why + alternatives"; Agent Notes own specific decisions needing their own status lifecycle and alternatives ledger; `evals/report.md` is generated. One fact has one home — update the matching home when implementation changes, leaving no stale statements.
 
 ## 18. LangChain 生态桥接层（2026-11-28 补充）
 
@@ -487,3 +487,23 @@ Added `src/crm_agent/langchain_bridge.py`: it **adapts** existing capabilities i
 - **New interface**: `GET /api/langchain` exposes the switch, exported tool list, core version and callback metrics; `/api/health` gains `limits.langchain_enabled` and a `langchain` summary.
 - **Config** (all range-validated): `LANGCHAIN_ENABLED` (default false), `LANGCHAIN_TEMPERATURE` (0–1), `LANGCHAIN_BIND_TOOLS` (default true). The only added dependency is an explicit `langchain-core` (already a transitive dep of langgraph); **no** langchain / langchain-community / langchain-openai meta-packages needed.
 - **Verification**: 17 new focused tests (72 total pass); all four eval metrics / Pass^k / boundary / retention / prefix at 100%; all 41 answer snapshots byte-identical to before (same SHA256).
+
+## 19. 模块级性能优化：批量预取消除 N+1（2026-12-02 补充）
+
+> Module-level optimization: bulk prefetch removes the N+1 query pattern
+
+<!-- 中文 -->
+ profiling 发现"今天该优先跟进哪些客户"这类批量商机扫描是主要热点：对 42 个客户逐个调用 `build_evidence()`，每个客户跑 4 条 SQL（档案/计划/月度指标/跟进），一次请求共 **168 条查询**，占该请求绝大多数耗时。
+
+- **改法**：`CRMStore.bulk_related()` 用 4 条全表查询（按 advertiser_id 在内存分组）一次取回所有客户的关联数据；`build_evidence(..., prefetched=...)` 支持用预取数据构造证据；`batch_opportunities()` 只预取一次。**查询数 168 → 4（42× 减少）**，批量扫描实测 **30.2ms → 2.7ms（11.3× 加速）**。
+- **零回归保证**：预取数据的分组顺序刻意与单客户查询一致（campaigns 按 spend_30d DESC、metrics 按 month DESC 取前 3 再 reversed、interactions 按 date DESC 取前 5）；测试逐客户比对 42 个客户的 evidence 全部逐字节一致，批量名单与逐条拼接的结果完全相同。单客户路径不传 prefetched，行为与旧版完全一致。
+- **另一处小优化**：`router._match()` 原先对每个关键词都执行一次 `text.lower()`，一次路由约重复 lower 60 次；改为只 lower 一次，结果逐字节不变。
+- **验证**：新增 7 项专项测试（合计 79 项全过）；评估四指标 / Pass³ / 边界 / 保留 / 前缀全部 100%；41 条答案与同日基线逐字节一致（SHA256 `9d4db2b6...`）。
+
+<!-- EN -->
+Profiling showed that batch opportunity scans ("今天该优先跟进哪些客户") were the main hotspot: `build_evidence()` was called per-advertiser, each issuing 4 SQL queries (profile / campaigns / metrics / interactions) — **168 queries per request** for 42 advertisers, dominating latency.
+
+- **Change**: `CRMStore.bulk_related()` loads all related data in 4 full-table queries and groups in memory by advertiser_id; `build_evidence(..., prefetched=...)` can build evidence from prefetched data; `batch_opportunities()` prefetches once. **Queries 168 → 4 (42× fewer)**; measured batch scan **30.2ms → 2.7ms (11.3× faster)**.
+- **Zero-regression guarantee**: prefetched groups deliberately preserve the per-advertiser query order (campaigns by spend_30d DESC, metrics by month DESC take 3 then reverse, interactions by date DESC take 5). A test compares evidence for all 42 advertisers byte-for-byte and confirms the batch list equals a manual one. The single-advertiser path passes no prefetched data and is unchanged.
+- **Minor win**: `router._match()` used to call `text.lower()` once per keyword (~60 redundant calls per route); now it lowercases once, with byte-identical results.
+- **Verification**: 7 new focused tests (79 total pass); all four eval metrics / Pass^k / boundary / retention / prefix at 100%; all 41 answers byte-identical to a same-day baseline (SHA256 `9d4db2b6...`).

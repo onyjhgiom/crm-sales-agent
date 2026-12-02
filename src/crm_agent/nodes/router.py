@@ -52,7 +52,10 @@ def is_compare(text: str) -> bool:
 
 
 def _match(text: str, words: tuple[str, ...]) -> int:
-    return sum(1 for w in words if w.lower() in text.lower())
+    """统计命中词数。text.lower() 只算一次——旧版每个词都 lower 一遍整句，
+    一次路由判定会重复 lower 约 60 次；两种写法结果逐字节一致。"""
+    low = text.lower()
+    return sum(1 for w in words if w.lower() in low)
 
 
 def _last_context(history: list[dict]) -> tuple[str | None, str | None]:

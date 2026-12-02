@@ -104,6 +104,44 @@ class CRMStore:
             (like, like, like, limit),
         )
 
+    # ---------- 批量预取（消除 N+1）----------
+    def bulk_related(self, metrics_limit: int = 3, interactions_limit: int = 5) -> dict[str, dict[str, Any]]:
+        """一次取回全部客户的档案/计划/月度指标/跟进，按 advertiser_id 分组。
+
+        批量商机名单原来对每个客户跑 4 条 SQL（get_advertiser/campaigns/metrics/
+        interactions），42 个客户就是 168 条查询。这里用 4 条全表查询 + 内存分组
+        替代，查询次数从 O(N) 降到 O(1)。
+
+        分组内顺序刻意与单客户查询保持一致：
+        - advertisers：`SELECT *` 全字段，与 get_advertiser 相同；
+        - campaigns：`ORDER BY spend_30d DESC`，SQLite 对同分值的行序与单独查询一致；
+        - metrics：取每个客户 `month DESC` 的前 3 条，再 reversed（与 get_metrics 相同）；
+        - interactions：取每个客户 `date DESC` 的前 5 条。
+        调用方仍可用 `build_evidence(..., prefetched=...)` 走原路径，单客户不受影响。
+        """
+        grouped: dict[str, dict[str, Any]] = {}
+
+        def bucket(adv_id: str) -> dict[str, Any]:
+            return grouped.setdefault(adv_id, {
+                "advertiser": None, "campaigns": [], "metrics": [], "interactions": [],
+            })
+
+        for row in self.query("SELECT * FROM advertisers"):
+            bucket(row["advertiser_id"])["advertiser"] = row
+        for row in self.query("SELECT * FROM campaigns ORDER BY spend_30d DESC"):
+            bucket(row["advertiser_id"])["campaigns"].append(row)
+        for row in self.query("SELECT * FROM metrics ORDER BY month DESC"):
+            group = bucket(row["advertiser_id"])["metrics"]
+            if len(group) < metrics_limit:
+                group.append(row)
+        for group in grouped.values():
+            group["metrics"].reverse()  # 与 get_metrics 的 reversed(rows) 一致
+        for row in self.query("SELECT * FROM interactions ORDER BY date DESC"):
+            group = bucket(row["advertiser_id"])["interactions"]
+            if len(group) < interactions_limit:
+                group.append(row)
+        return grouped
+
 
 def open_store(db_path: str) -> CRMStore:
     return CRMStore(db_path)
