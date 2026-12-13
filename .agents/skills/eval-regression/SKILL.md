@@ -33,10 +33,10 @@ env -u OPENAI_API_KEY python -m unittest discover -s tests -v   # Unix; see AGEN
 ```
 
 <!-- EN -->
-55 tests across five files must pass. New behavior needs its own regression test file (current: `test_memory.py`, `test_eval_framework.py`, `test_enhancements.py`, `test_daily_optimizations.py`, `test_reuse_and_robustness.py`). A fix without a test that fails on the old code is not a fix.
+86 tests across seven files must pass. New behavior needs a focused regression test that fails before the fix, placed in the existing focused test file or a new file when it forms an independent area. A fix without a test that fails on the old code is not a fix.
 
 <!-- 中文 -->
-5 个文件中的 55 项测试必须全过。新行为需要自己的回归测试文件（当前为 `test_memory.py`、`test_eval_framework.py`、`test_enhancements.py`、`test_daily_optimizations.py`、`test_reuse_and_robustness.py`）。没有能在旧代码上失败的测试，就不算修复。
+7 个文件中的 86 项测试必须全过。新行为需要有聚焦的回归测试，且该测试在修复前会失败；可放在现有专项测试文件中，独立领域再新建文件。没有能在旧代码上失败的测试，就不算修复。
 
 ## Step 2 — evaluation gate / 步骤 2 — 评估门禁
 

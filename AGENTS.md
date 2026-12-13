@@ -44,9 +44,9 @@ src/crm_agent/
   store.py        CRMStore：每线程独立只读连接（mode=ro）
   nodes/          router/profile/opportunity/analysis/knowledge/smalltalk/review/orchestrate
   tools/          registry(工具层) / bootstrap(13 内置工具) / rag(BM25) / scoring(规则) / sql_agent
-api/server.py     FastAPI 7 端点 + 单 IP 限流 + 请求超时 + request_id
+api/server.py     FastAPI 8 个 API 端点 + 单 IP 限流 + 请求超时 + request_id
 evals/            cases.jsonl(37) / prefix_cases.jsonl(4) / verifiers / failure_attribution / run_eval
-tests/            7 个测试文件，共 79 项
+tests/            7 个测试文件，共 86 项
 scripts/          daily_update.py（每日任务）/ daily_update.cmd（Windows 触发）
 config/           daily_update.json / rules.json
 data/             generate_data.py（固定 seed 造数）/ crm.db / knowledge/（本地真相源，不进仓库）
@@ -72,9 +72,9 @@ src/crm_agent/
   store.py        CRMStore: thread-local read-only connection (mode=ro)
   nodes/          router/profile/opportunity/analysis/knowledge/smalltalk/review/orchestrate
   tools/          registry / bootstrap (13 built-ins) / rag (BM25) / scoring (rules) / sql_agent
-api/server.py     FastAPI 7 endpoints + per-IP rate limit + request timeout + request_id
+api/server.py     FastAPI 8 API endpoints + per-IP rate limit + request timeout + request_id
 evals/            cases.jsonl (37) / prefix_cases.jsonl (4) / verifiers / failure_attribution / run_eval
-tests/            7 test files, 79 tests total
+tests/            7 test files, 86 tests total
 scripts/          daily_update.py (daily task) / daily_update.cmd (Windows trigger)
 config/           daily_update.json / rules.json
 data/             generate_data.py (fixed-seed fixtures) / crm.db / knowledge/ (local truth, gitignored)
@@ -102,7 +102,7 @@ LLM_MODE=offline USE_CHECKPOINTER=false python -m uvicorn api.server:app --host 
 
 # 验证（提交/推送前必跑）
 python -m compileall -q src api tests scripts
-python -m unittest discover -s tests -v          # 79 项全过
+python -m unittest discover -s tests -v          # 86 项全过
 python evals/run_eval.py --repeats 3             # 四指标 + Pass³ + 边界/保留/前缀，退出码 0
 
 # 每日更新任务（幂等）
@@ -131,7 +131,7 @@ LLM_MODE=offline USE_CHECKPOINTER=false python -m uvicorn api.server:app --host 
 
 # Verification (mandatory before commit/push)
 python -m compileall -q src api tests scripts
-python -m unittest discover -s tests -v          # 55 tests pass
+python -m unittest discover -s tests -v          # 86 tests pass
 python evals/run_eval.py --repeats 3             # four metrics + Pass^k + boundary/retention/prefix, exit 0
 
 # Daily update task (idempotent)
@@ -205,7 +205,7 @@ On Unix, clear a leftover key with `env -u OPENAI_API_KEY ...`; on Windows the `
 
 <!-- 中文 -->
 - [ ] 离线路径（无 Key / 熔断中）仍可跑通，未引入网络依赖。
-- [ ] `unittest` 79 项 + 评估门禁全过；必要时用干净 worktree 导出基线做答案逐条快照比对，差异为 0。
+- [ ] `unittest` 86 项 + 评估门禁全过；必要时用干净 worktree 导出基线做答案逐条快照比对，差异为 0。
 - [ ] 单意图答案未变；新增能力只在明确边界（如 `plan.mode=="composite"`）才改变行为。
 - [ ] 用户可见文案无内部路径、异常原文、SQL 或 Key。
 - [ ] 新增配置项有范围校验和 `.env.example` 说明；README/design-notes 同步更新。
