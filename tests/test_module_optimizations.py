@@ -32,8 +32,12 @@ def _stable(obj: object) -> str:
 
 
 class BulkPrefetchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ctx = _ctx()
+        self.addCleanup(self.ctx.store.close)
+
     def test_bulk_related_has_four_buckets(self) -> None:
-        ctx = _ctx()
+        ctx = self.ctx
         related = ctx.store.bulk_related()
         self.assertTrue(related)
         for pack in related.values():
@@ -46,7 +50,7 @@ class BulkPrefetchTests(unittest.TestCase):
 
     def test_prefetched_evidence_byte_identical_for_all_advertisers(self) -> None:
         """批量预取与逐条查询的证据必须逐字节一致（零回归的核心保证）。"""
-        ctx = _ctx()
+        ctx = self.ctx
         related = ctx.store.bulk_related()
         advs = ctx.store.list_advertisers(limit=200)
         self.assertTrue(advs)
@@ -58,7 +62,7 @@ class BulkPrefetchTests(unittest.TestCase):
 
     def test_batch_scan_matches_manual_scan_order(self) -> None:
         """批量名单与用逐条查询拼出来的名单必须完全一致。"""
-        ctx = _ctx()
+        ctx = self.ctx
         related = ctx.store.bulk_related()
         manual = []
         for adv in ctx.store.list_advertisers(limit=200):
@@ -75,7 +79,7 @@ class BulkPrefetchTests(unittest.TestCase):
 
     def test_query_count_is_constant_not_linear(self) -> None:
         """查询次数必须与客户数解耦：全表预取 4 条 + list_advertisers 1 条。"""
-        ctx = _ctx()
+        ctx = self.ctx
         orig = ctx.store.query
         calls = [0]
 

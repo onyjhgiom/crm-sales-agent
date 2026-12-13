@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from typing import Any, Iterable
 
 
@@ -21,34 +22,53 @@ class CRMStore:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
+        self._all: list[tuple[sqlite3.Connection, threading.Lock]] = []
         self._all_lock = threading.Lock()
+        self._generation = 0
 
-    def _connection(self) -> sqlite3.Connection:
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
-            conn.row_factory = sqlite3.Row
-            self._local.conn = conn
-            with self._all_lock:
-                self._all.append(conn)
-        return conn
+    @contextmanager
+    def _connection(self):
+        """独占当前线程连接，并与跨线程关闭操作互斥。"""
+        with self._all_lock:
+            conn = getattr(self._local, "conn", None)
+            lock = getattr(self._local, "conn_lock", None)
+            generation = getattr(self._local, "generation", -1)
+            if conn is None or generation != self._generation:
+                conn = sqlite3.connect(
+                    f"file:{self.db_path}?mode=ro", uri=True, check_same_thread=False
+                )
+                conn.row_factory = sqlite3.Row
+                lock = threading.Lock()
+                self._local.conn = conn
+                self._local.conn_lock = lock
+                self._local.generation = self._generation
+                self._all.append((conn, lock))
+            # 先在注册表锁内取得连接锁，close() 才不会抢先关闭此连接。
+            lock.acquire()
+        try:
+            yield conn
+        finally:
+            lock.release()
 
     def close(self) -> None:
         with self._all_lock:
-            conns, self._all = self._all, []
-        # 线程本地仍指向已关闭连接时，同线程再次 query 会拿到 closed connection。
-        # 重置后按只读方式重建，避免服务关闭阶段出现 ProgrammingError。
-        self._local = threading.local()
-        for conn in conns:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+            self._generation += 1
+            connections, self._all = self._all, []
+        # 每连接独立锁只覆盖该连接的读操作，不会把并发查询全局串行化。
+        for conn, lock in connections:
+            with lock:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        cur = self._connection().execute(sql, tuple(params))
-        return [dict(row) for row in cur.fetchall()]
+        with self._connection() as conn:
+            cur = conn.execute(sql, tuple(params))
+            try:
+                return [dict(row) for row in cur.fetchall()]
+            finally:
+                cur.close()
 
     def query_one(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
         rows = self.query(sql, params)

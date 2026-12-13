@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -31,7 +32,7 @@ import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -49,6 +50,8 @@ log = logging.getLogger("crm_agent.api")
 
 settings = load_settings()
 VERSION = "0.2.0"
+SESSION_ID_PATTERN = r"^[A-Za-z0-9._-]+$"
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class RateLimiter:
@@ -94,13 +97,16 @@ app = FastAPI(title="CRM 销售提效 Agent", version=VERSION, lifespan=lifespan
 
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=settings.max_question_chars)
-    session_id: str | None = None
+    session_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=SESSION_ID_PATTERN
+    )
     advertiser_id: str | None = None
 
 
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
-    rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    requested_rid = request.headers.get("X-Request-ID", "")
+    rid = requested_rid if REQUEST_ID_PATTERN.fullmatch(requested_rid) else uuid.uuid4().hex[:12]
     request.state.request_id = rid
     started = time.perf_counter()
 
@@ -112,8 +118,9 @@ async def request_guard(request: Request, call_next):
 
     try:
         response = await call_next(request)
-    except Exception:  # noqa: BLE001 - 不把内部堆栈回显给客户端
-        log.exception("unhandled error rid=%s path=%s", rid, request.url.path)
+    except Exception as exc:  # noqa: BLE001 - 不把内部堆栈或异常文案写入日志或回显
+        log.error("unhandled error rid=%s path=%s type=%s",
+                  rid, request.url.path, type(exc).__name__)
         return JSONResponse({"error": "internal_error", "request_id": rid}, status_code=500)
 
     response.headers["X-Request-ID"] = rid
@@ -192,7 +199,8 @@ def advertisers(request: Request) -> list[dict]:
 
 
 @app.get("/api/history")
-def get_history(request: Request, session_id: str) -> dict:
+def get_history(request: Request, session_id: str = Query(
+        ..., min_length=1, max_length=128, pattern=SESSION_ID_PATTERN)) -> dict:
     agent: SalesAgent = request.app.state.agent
     return {
         "session_id": session_id,
@@ -202,7 +210,8 @@ def get_history(request: Request, session_id: str) -> dict:
 
 
 @app.delete("/api/history")
-def clear_history(request: Request, session_id: str) -> dict:
+def clear_history(request: Request, session_id: str = Query(
+        ..., min_length=1, max_length=128, pattern=SESSION_ID_PATTERN)) -> dict:
     agent: SalesAgent = request.app.state.agent
     return {"session_id": session_id, "cleared": agent.clear_history(session_id)}
 
@@ -211,12 +220,13 @@ def clear_history(request: Request, session_id: str) -> dict:
 async def chat(req: ChatRequest, request: Request) -> JSONResponse:
     agent: SalesAgent = request.app.state.agent
     rid = request.state.request_id
+    session_id = req.session_id or str(uuid.uuid4())
     # to_thread 启动的工作线程无法被 wait_for 中断：超时后用它通知 agent 跳过记忆写入，
     # 避免客户端收到 504 后会话里却多了一条从未展示过的回答。
     cancelled = threading.Event()
     try:
         result = await asyncio.wait_for(
-            asyncio.to_thread(agent.ask, req.question, req.session_id, req.advertiser_id, cancelled),
+            asyncio.to_thread(agent.ask, req.question, session_id, req.advertiser_id, cancelled),
             timeout=settings.request_timeout,
         )
     except asyncio.TimeoutError:
@@ -226,6 +236,7 @@ async def chat(req: ChatRequest, request: Request) -> JSONResponse:
 
     if result.get("intent") == "error":
         log.error("agent degraded rid=%s", rid)
+    result["session_id"] = session_id
     return JSONResponse(result)
 
 

@@ -352,7 +352,7 @@ class ToolRegistry:
             attempts=attempts,
         )
         self._record(name, ok=False, degraded=False, latency_ms=result.latency_ms)
-        log.warning("工具 %s 调用失败：%s（%s）", name, last.code, last.detail)
+        log.warning("工具 %s 调用失败：%s", name, last.code)
         return result
 
     @staticmethod

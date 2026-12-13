@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -158,6 +159,44 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/history", params={"session_id": sid}).json()["cleared"], True)
         h2 = self.client.get("/api/history", params={"session_id": sid}).json()
         self.assertEqual(len(h2["turns"]), 0)
+
+    def test_missing_session_id_is_returned_and_reusable(self):
+        response = self.client.post("/api/chat", json={"question": "A003 现在有什么商机"})
+        self.assertEqual(response.status_code, 200)
+        session_id = response.json()["session_id"]
+        self.assertRegex(session_id, r"^[0-9a-f-]{36}$")
+        history = self.client.get("/api/history", params={"session_id": session_id})
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(len(history.json()["turns"]), 2)
+
+    def test_session_ids_are_bounded_and_constrained(self):
+        for session_id in ["bad/id", "x" * 129]:
+            response = self.client.post("/api/chat", json={
+                "question": "A003 现在有什么商机", "session_id": session_id,
+            })
+            self.assertEqual(response.status_code, 422)
+        history = self.client.get("/api/history", params={"session_id": "bad/id"})
+        self.assertEqual(history.status_code, 422)
+
+    def test_unhandled_api_error_log_redacts_exception_text(self):
+        import api.server as server
+
+        secret = "SELECT * FROM sqlite_master at C:/private/customer.db"
+        with mock.patch.object(server.app.state.agent, "history", side_effect=RuntimeError(secret)):
+            with self.assertLogs("crm_agent.api", level="ERROR") as captured:
+                response = self.client.get("/api/history", params={"session_id": "api-log-test"})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"], "internal_error")
+        self.assertIn("RuntimeError", "\n".join(captured.output))
+        self.assertNotIn(secret, "\n".join(captured.output))
+
+    def test_untrusted_request_id_is_replaced(self):
+        response = self.client.post(
+            "/api/chat", json={"question": "A003 现在有什么商机"},
+            headers={"X-Request-ID": "bad id/with spaces"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(response.headers["X-Request-ID"], r"^[0-9a-f]{12}$")
 
 
 if __name__ == "__main__":

@@ -105,16 +105,17 @@
 | 指标 | 数值 | 说明 |
 |---|---|---|
 | 意图准确率 | 100.0% ± 0 | 37 条全部路由正确（含比较类问题） |
-| 关键事实命中率 | 100.0% ± 0 | 每条答案都命中了数据中的客户名/指标（结构化验证器核对，非关键词巧合） |
-| 引用覆盖率 | 100.0% | 知识类与商机类问题均带出处 |
+| 关键事实命中率 | 100.0% ± 0 | 每条答案命中用例声明的期望关键词；当前不是语义或数值一致性证明 |
+| 引用覆盖率 | 100.0% | 需要引用的用例均返回至少一个出处；当前不核对出处与回答的相关性 |
 | 反思自检通过率 | 100.0% | review 节点判定可用 |
 | **Pass³（连续 3 次全过）** | **100.0%** | 可靠性指标：每条用例重复 3 次都通过的比例 |
 | 边界集 / 保留集 | 各 100.0% | 2 条边界用例 + 35 条保留用例分别统计 |
 | 轨迹前缀回归 | 4/4 | 冻结上下文，验证下一步决策落在可接受动作集合内 |
 | 平均延迟 | ~10 ms 量级 | 离线模式（无模型调用），含落盘 |
 
-评估体系按《深入理解 AI Agent》第 7 章升级过一轮，核心是**验证器核实可复核事实，而不是采信 Agent 的自我陈述**：
-- **验证器分类**（`evals/verifiers.py`）：普通用例核对事实关键词；边界用例走 `refusal` 验证器，必须识别口径边界、且**不得出现被禁止的编造数字**。
+评估体系按《深入理解 AI Agent》第 7 章升级过一轮，核心是**用独立规则检查输出，而不是采信 Agent 的自我陈述**。当前验证范围仍有边界：
+- **验证器分类**（`evals/verifiers.py`）：普通用例检查期望字符串是否出现；边界用例走 `refusal` 验证器，检查拒绝信号、期望关键词，且**不得出现被禁止的编造数字**。这不是完整的语义或数值事实校验。
+- **引用覆盖率**：只核对需引用的回答是否带有引用项，不判断引用内容是否支持回答。
 - **边界集 + 保留集**：任何改动都要同时在"应当改变"的边界用例（H07/A07）和"不该影响"的 35 条保留用例上验证——只测前者会把过拟合当成进步，只测后者会把无效修改当成安全。
 - **失败归因**（`evals/failure_attribution.py`）：定位首个错误步骤、错误类别、责任方、根因与后果，而不是把最后的报错当根因。
 - **轨迹前缀回归**（`evals/prefix_cases.jsonl`）：冻结初始状态，只验证"下一步动作"是可接受集合里的哪一个（含"追问继承客户后遇自定义窗口仍要拒绝"这类组合场景）。
@@ -299,7 +300,7 @@ POST   /api/chat                     响应新增 turn（当前轮数）与 hist
 
 | 文件 | 作用 | 对应书中概念 |
 |---|---|---|
-| `verifiers.py` | 结构化验证器：`keywords` / `refusal` / `contains_not`，未知类型保守判失败 | 验证器核实可复核事实，不采信自我陈述 |
+| `verifiers.py` | 规则验证器：`keywords` / `refusal`，未知类型保守判失败 | 用独立规则检查回答，不采信自我陈述 |
 | `failure_attribution.py` | 定位首个错误、类别、责任方、根因与后果 | 失败归因：从整条轨迹定位首个错误 |
 | `prefix_cases.jsonl` | 4 条轨迹前缀回归用例（含追问继承客户后仍要拒绝） | 轨迹前缀回归：冻结上下文，验证下一步动作 |
 | `cases.jsonl` | 每条新增 `set`（boundary/retention）与 `verifier` 字段 | 边界集 + 保留集 |
@@ -499,6 +500,28 @@ Added `src/crm_agent/langchain_bridge.py`: it **adapts** existing capabilities i
 - **零回归保证**：预取数据的分组顺序刻意与单客户查询一致（campaigns 按 spend_30d DESC、metrics 按 month DESC 取前 3 再 reversed、interactions 按 date DESC 取前 5）；测试逐客户比对 42 个客户的 evidence 全部逐字节一致，批量名单与逐条拼接的结果完全相同。单客户路径不传 prefetched，行为与旧版完全一致。
 - **另一处小优化**：`router._match()` 原先对每个关键词都执行一次 `text.lower()`，一次路由约重复 lower 60 次；改为只 lower 一次，结果逐字节不变。
 - **验证**：新增 7 项专项测试（合计 79 项全过）；评估四指标 / Pass³ / 边界 / 保留 / 前缀全部 100%；41 条答案与同日基线逐字节一致（SHA256 `9d4db2b6...`）。
+
+## 20. 会话可恢复性、错误脱敏与移动端体验（2026-12-13 补充）
+
+<!-- 中文 -->
+围绕网页端真实使用和服务稳定性做了一轮低风险改进，保持原有单意图回答模板与评分口径不变。
+
+- **失败可恢复**：429、504 与连接错误会保留问题到输入框；限流/超时提示给出重试建议，并显示请求编号。
+- **会话透明**：刷新后恢复最近对话；历史回答明确标为摘要，避免用户误以为展示的是完整原文。追问建议按回答意图生成。
+- **窄屏可用**：手机视口改为纵向布局，客户列表横向滚动，输入框适配触屏键盘。
+- **接口边界**：API 为未提供会话 ID 的调用生成并返回 UUID；会话 ID 限制长度和字符集，请求 ID 限制格式。日志只写错误类型或错误码，不写原始异常内容。
+- **评估口径说明**：README 明确关键词验证与引用覆盖率目前不证明语义正确或引用相关性。
+- **验证**：为错误日志脱敏、API 会话 ID 和请求 ID 增加回归测试；行为修改继续接受离线评估与答案快照门禁。
+
+<!-- EN -->
+This low-risk pass improves everyday web use and service stability while preserving the existing single-intent answer templates and scoring rules.
+
+- **Recoverable failures**: 429, 504 and connection failures keep the question in the input box. Rate-limit and timeout messages give a retry hint and show the request ID.
+- **Visible session context**: recent turns are restored after refresh. Historical answers are labeled as summaries, and suggested follow-ups depend on the answer intent.
+- **Mobile usability**: narrow viewports use a vertical layout, horizontally scrollable customer choices and a touch-friendly composer.
+- **API boundaries**: requests without a session ID receive a UUID in the response. Session IDs have length and character-set limits, request IDs have a safe format, and logs omit raw exception text.
+- **Evaluation wording**: the README now clarifies that keyword checks and citation coverage do not prove semantic correctness or citation relevance.
+- **Verification**: regression tests cover log redaction and API session/request IDs. Behavior changes remain subject to offline evaluation and answer-snapshot gates.
 
 <!-- EN -->
 Profiling showed that batch opportunity scans ("今天该优先跟进哪些客户") were the main hotspot: `build_evidence()` was called per-advertiser, each issuing 4 SQL queries (profile / campaigns / metrics / interactions) — **168 queries per request** for 42 advertisers, dominating latency.

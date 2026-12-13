@@ -182,6 +182,7 @@ class ConfigAndZeroRegressionTests(unittest.TestCase):
         values = {**base.__dict__, "memory_persist": False, "memory_enabled": False,
                   "langchain_enabled": False}
         ctx = build_context(settings=Settings(**values), use_llm=False)
+        self.addCleanup(ctx.store.close)
         self.assertIsNone(ctx.langchain)
 
     def test_context_enabled_builds_bridge(self) -> None:
@@ -191,6 +192,7 @@ class ConfigAndZeroRegressionTests(unittest.TestCase):
         values = {**base.__dict__, "memory_persist": False, "memory_enabled": False,
                   "langchain_enabled": True}
         ctx = build_context(settings=Settings(**values), use_llm=False)
+        self.addCleanup(ctx.store.close)
         self.assertIsNotNone(ctx.langchain)
         self.assertTrue(ctx.langchain.available)
         self.assertIn("advertiser.get", ctx.langchain.tool_names())

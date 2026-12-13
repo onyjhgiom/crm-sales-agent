@@ -81,7 +81,7 @@ class SalesAgent:
                 "tool_results": state.get("tool_results", []),
             }
         except Exception as exc:  # noqa: BLE001 - 单次失败不应让服务 500
-            log.exception("agent 执行失败，已降级为通用错误响应")
+            log.error("agent 执行失败，已降级为通用错误响应：%s", type(exc).__name__)
             with self._lock:
                 self.errors += 1
             err = AgentError(INTERNAL_ERROR, detail=type(exc).__name__, stage="graph")

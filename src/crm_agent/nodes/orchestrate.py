@@ -117,7 +117,7 @@ def orchestrate_node(state: AgentState, ctx: Any) -> dict[str, Any]:
         try:
             res = node_fn(sub_state, ctx)
         except Exception as exc:  # noqa: BLE001 - 子任务隔离，坏一个不影响其他
-            log.exception("子任务 %s 执行失败", task.get("id"))
+            log.error("子任务 %s 执行失败：%s", task.get("id"), type(exc).__name__)
             err = AgentError(INTERNAL_ERROR, detail=type(exc).__name__, stage=str(task.get("id")))
             res = {"answer": err.message, "intent": intent, "evidence": {},
                    "citations": [], "trace": [], "review": {"ok": False, "issues": [err.code]}}
