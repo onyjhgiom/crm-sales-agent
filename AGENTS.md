@@ -43,7 +43,7 @@ src/crm_agent/
   langchain_bridge.py  LangChain 适配层（可选/默认关闭）：ChatModel/Prompt/StructuredTool/回调，底层仍走 LLM.chat()
   store.py        CRMStore：每线程独立只读连接（mode=ro）
   nodes/          router/profile/opportunity/analysis/knowledge/smalltalk/review/orchestrate
-  tools/          registry(工具层) / bootstrap(13 内置工具) / rag(BM25) / scoring(规则) / sql_agent
+  tools/          registry(工具层) / bootstrap(13 内置工具) / rag(BM25) / vector_rag(可选 BM25+向量) / scoring(规则) / sql_agent
 api/server.py     FastAPI 8 个 API 端点 + 单 IP 限流 + 请求超时 + request_id
 evals/            cases.jsonl(37) / prefix_cases.jsonl(4) / verifiers / failure_attribution / run_eval
 tests/            7 个测试文件，共 88 项
@@ -71,7 +71,7 @@ src/crm_agent/
   langchain_bridge.py  Optional LangChain adapter (off by default): ChatModel/Prompt/StructuredTool/callbacks; still delegates to LLM.chat()
   store.py        CRMStore: thread-local read-only connection (mode=ro)
   nodes/          router/profile/opportunity/analysis/knowledge/smalltalk/review/orchestrate
-  tools/          registry / bootstrap (13 built-ins) / rag (BM25) / scoring (rules) / sql_agent
+  tools/          registry / bootstrap (13 built-ins) / rag (BM25) / vector_rag (optional BM25+vector) / scoring (rules) / sql_agent
 api/server.py     FastAPI 8 API endpoints + per-IP rate limit + request timeout + request_id
 evals/            cases.jsonl (37) / prefix_cases.jsonl (4) / verifiers / failure_attribution / run_eval
 tests/            7 test files, 88 tests total

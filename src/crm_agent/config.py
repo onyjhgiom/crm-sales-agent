@@ -100,6 +100,14 @@ class Settings:
     langchain_temperature: float = 0.2
     langchain_bind_tools: bool = True     # 桥接时是否把注册工具导出成 StructuredTool
 
+    # ---- 向量检索（可选，默认关闭）----
+    # 开启后知识库检索变为 BM25 + 向量（bge-m3 / Chroma）混合检索；关闭时
+    # 主链与评估路径逐字节不变。chromadb / fastembed 缺失或构建失败时自动
+    # 回退纯 BM25。嵌入模型由 fastembed 缓存，首次启用需联网下载一次。
+    vector_retrieval_enabled: bool = False
+    vector_embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    vector_persist_dir: str = ""          # 空 = 内存；填路径 = Chroma 持久化目录
+
     @property
     def llm_enabled(self) -> bool:
         if self.llm_mode == "offline":
@@ -157,4 +165,8 @@ def load_settings() -> Settings:
         langchain_temperature=_bounded_float("LANGCHAIN_TEMPERATURE", 0.2, 0.0, 1.0),
         langchain_bind_tools=os.getenv("LANGCHAIN_BIND_TOOLS", "true").strip().lower()
         not in {"0", "false", "no", "off"},
+        vector_retrieval_enabled=os.getenv("VECTOR_RETRIEVAL_ENABLED", "false").strip().lower()
+        not in {"0", "false", "no", "off"},
+        vector_embedding_model=os.getenv("VECTOR_EMBEDDING_MODEL", "BAAI/bge-small-zh-v1.5").strip(),
+        vector_persist_dir=os.getenv("VECTOR_PERSIST_DIR", "").strip(),
     )

@@ -530,3 +530,27 @@ Profiling showed that batch opportunity scans ("今天该优先跟进哪些客�
 - **Zero-regression guarantee**: prefetched groups deliberately preserve the per-advertiser query order (campaigns by spend_30d DESC, metrics by month DESC take 3 then reverse, interactions by date DESC take 5). A test compares evidence for all 42 advertisers byte-for-byte and confirms the batch list equals a manual one. The single-advertiser path passes no prefetched data and is unchanged.
 - **Minor win**: `router._match()` used to call `text.lower()` once per keyword (~60 redundant calls per route); now it lowercases once, with byte-identical results.
 - **Verification**: 7 new focused tests (79 total pass); all four eval metrics / Pass^k / boundary / retention / prefix at 100%; all 41 answers byte-identical to a same-day baseline (SHA256 `9d4db2b6...`).
+
+## 21. 可选向量检索层：bge-m3 + Chroma 混合检索（2026-12-17 补充）
+
+> Optional vector retrieval: bge-m3 + Chroma hybrid search (added 2026-12-17)
+
+<!-- 中文 -->
+新增 `src/crm_agent/tools/vector_rag.py`：知识库检索从「纯 BM25」升级为可选的「BM25 + 向量」混合检索，接口与原来完全一致（`retrieve(query, top_k, per_doc_limit)`），调用方无需改动。
+
+- **为什么**：BM25 是词法检索，口语化/换种说法的问法容易漏召回；向量检索按语义相似度补上这类问法，而 BM25 对专有名词（「续费」「CVR」）的精确命中更稳。两者用 RRF（Reciprocal Rank Fusion）融合，两边都命中的块加权更高。
+- **默认关闭**：`VECTOR_RETRIEVAL_ENABLED=false` 时主链与评估路径逐字节不变（零回归门禁）；开启后 Context 构建 `HybridKnowledgeBase`。
+- **依赖**：`chromadb` + `fastembed`（嵌入模型 `BAAI/bge-m3`，首次启用由 fastembed 联网下载并本地缓存一次，之后完全离线可用）。缺包 / 初始化失败 / 检索出错时自动回退纯 BM25，服务不中断。
+- **配置**（均带范围校验）：`VECTOR_RETRIEVAL_ENABLED`（默认 false）、`VECTOR_EMBEDDING_MODEL`（默认 `BAAI/bge-m3`，可换 `BAAI/bge-small-zh-v1.5` 等）、`VECTOR_PERSIST_DIR`（默认空 = 内存，每次启动重建；填路径 = Chroma 持久化目录，块数不变时跳过重建）。
+- **验证**：新增 5 项测试（RRF 融合排序 / per_doc_limit / 空输入 / 默认 BM25 / 缺依赖回退），合计 93 项全过；关闭开关时离线评估四指标 / Pass³ / 边界 2/2 / 保留 35/35 / 前缀 4/4 全部 100%，37 条答案逐字节一致。
+- **口径说明**：混合模式的检索分数是 RRF 融合分（60 + 排名），与 BM25 的 TF-IDF 分不是同一量纲；评估「引用覆盖率」口径不变（只核对是否带引用，不比较分数）。
+
+<!-- EN -->
+Added `src/crm_agent/tools/vector_rag.py`: knowledge retrieval upgrades from BM25-only to an optional BM25 + vector hybrid, with the exact same interface (`retrieve(query, top_k, per_doc_limit)`) so callers need no changes.
+
+- **Why**: BM25 is lexical — colloquial or rephrased questions miss recall; vector search covers them by semantic similarity, while BM25 stays precise on proper nouns ("续费", "CVR"). The two lists are merged with RRF (Reciprocal Rank Fusion); chunks hit by both rank higher.
+- **Off by default**: with `VECTOR_RETRIEVAL_ENABLED=false`, the main chain and evaluation path stay byte-identical (zero-regression gate); when enabled, Context builds a `HybridKnowledgeBase`.
+- **Dependencies**: `chromadb` + `fastembed` (embedding model `BAAI/bge-m3`; fastembed downloads and caches it once on first enable, then fully offline). Missing packages / init failures / retrieval errors degrade back to pure BM25 without interrupting service.
+- **Config** (all range-validated): `VECTOR_RETRIEVAL_ENABLED` (default false), `VECTOR_EMBEDDING_MODEL` (default `BAAI/bge-m3`; `BAAI/bge-small-zh-v1.5` etc. also work), `VECTOR_PERSIST_DIR` (default empty = in-memory, rebuilt each start; a path = persistent Chroma, skips rebuild when chunk count is unchanged).
+- **Verification**: 5 new tests (RRF ranking / per_doc_limit / empty inputs / default BM25 / missing-deps fallback), 93 total pass; with the feature off, offline evaluation keeps all four metrics / Pass³ / boundary 2/2 / retention 35/35 / prefix 4/4 at 100% and all 37 answers byte-identical.
+- **Metrics note**: hybrid scores are RRF fusion scores (60 + rank), a different scale from BM25's TF-IDF scores; the evaluation's citation-coverage metric is unchanged (presence only, scores are not compared).

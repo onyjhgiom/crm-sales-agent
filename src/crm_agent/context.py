@@ -51,11 +51,26 @@ class Context:
 def build_context(settings: Settings | None = None, use_llm: bool = True) -> Context:
     settings = settings or load_settings()
     store = open_store(settings.db_path)
-    try:
-        kb = KnowledgeBase(settings.knowledge_dir)
-    except Exception as exc:  # noqa: BLE001 - 坏知识库不能让整个服务起不来
-        log.warning("知识库加载失败，已降级为空知识库：%s", type(exc).__name__)
-        kb = _EmptyKnowledgeBase()  # type: ignore[assignment]
+    # 知识库：默认纯 BM25；开启向量检索时构建 BM25 + 向量混合库，
+    # 缺包/构建失败自动回退，不让服务起不来。
+    kb: KnowledgeBase = None  # type: ignore[assignment]
+    if settings.vector_retrieval_enabled:
+        try:
+            from .tools.vector_rag import HybridKnowledgeBase
+
+            kb = HybridKnowledgeBase(
+                knowledge_dir=settings.knowledge_dir,
+                embedding_model=settings.vector_embedding_model,
+                persist_dir=settings.vector_persist_dir,
+            )  # type: ignore[assignment]
+        except Exception as exc:  # noqa: BLE001 - 向量检索是可选增强
+            log.warning("向量检索初始化失败，回退纯 BM25：%s", type(exc).__name__)
+    if kb is None:
+        try:
+            kb = KnowledgeBase(settings.knowledge_dir)
+        except Exception as exc:  # noqa: BLE001 - 坏知识库不能让整个服务起不来
+            log.warning("知识库加载失败，已降级为空知识库：%s", type(exc).__name__)
+            kb = _EmptyKnowledgeBase()  # type: ignore[assignment]
     if use_llm:
         llm = LLM(settings)
     else:
